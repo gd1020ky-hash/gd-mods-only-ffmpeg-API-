@@ -79,6 +79,8 @@ public:
         if (!vtable.initRecorder) {
             return geode::Err("FFmpeg API is not available.");
         }
+        if (!m_ptr)
+            return geode::Err("Recorder is not available.");
         return vtable.initRecorder(m_ptr, settings);
     }
     /**
@@ -89,7 +91,7 @@ public:
      */
     void stop() {
         auto& vtable = impl::getVTable();
-        if (vtable.stopRecorder) {
+        if (m_ptr && vtable.stopRecorder) {
             vtable.stopRecorder(m_ptr);
         }
     }
@@ -112,6 +114,8 @@ public:
         if (!vtable.writeFrame) {
             return geode::Err("FFmpeg API is not available.");
         }
+        if (!m_ptr)
+            return geode::Err("Recorder is not available.");
         return vtable.writeFrame(m_ptr, frameData);
     }
 

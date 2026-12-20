@@ -40,6 +40,17 @@ const AVCodec* getCodecByName(const std::string& name) {
 }
 
 geode::Result<> Recorder::Impl::init(const RenderSettings& settings) {
+    if (settings.m_outputFile.empty())
+        return geode::Err("Output file is empty.");
+    if (settings.m_width == 0 || settings.m_height == 0)
+        return geode::Err("Invalid output dimensions.");
+    if (settings.m_fps == 0)
+        return geode::Err("Invalid output frame rate.");
+    if (settings.m_codec.empty())
+        return geode::Err("Encoder name is empty.");
+    if (settings.m_pixelFormat == PixelFormat::NONE)
+        return geode::Err("Invalid input pixel format.");
+
     int ret = avformat_alloc_output_context2(&m_formatContext, NULL, NULL, settings.m_outputFile.string().c_str());
     if (!m_formatContext)
         return geode::Err("Could not create output context: " + utils::getErrorString(ret));
@@ -68,7 +79,7 @@ geode::Result<> Recorder::Impl::init(const RenderSettings& settings) {
     m_codecContext->pix_fmt = AV_PIX_FMT_NONE;
     m_videoStream->time_base = m_codecContext->time_base;
 
-    if(!m_codecContext->pix_fmt)
+    if (m_codec->pix_fmts == nullptr)
         return geode::Err("Codec does not have any supported pixel formats.");
 
     if (const AVPixelFormat *pix_fmt = m_codec->pix_fmts) {
@@ -109,6 +120,8 @@ geode::Result<> Recorder::Impl::init(const RenderSettings& settings) {
         return geode::Err("Could not write header: " + utils::getErrorString(ret));
 
     m_frame = av_frame_alloc();
+    if (!m_frame)
+        return geode::Err("Could not allocate input frame.");
     m_frame->format = (AVPixelFormat)settings.m_pixelFormat;
     m_frame->width = m_codecContext->width;
     m_frame->height = m_codecContext->height;
@@ -118,6 +131,8 @@ geode::Result<> Recorder::Impl::init(const RenderSettings& settings) {
         return geode::Err("Could not allocate raw picture buffer: " + utils::getErrorString(ret));
 
     m_convertedFrame = av_frame_alloc();
+    if (!m_convertedFrame)
+        return geode::Err("Could not allocate converted frame.");
     m_convertedFrame->format = m_codecContext->pix_fmt;
     m_convertedFrame->width = m_codecContext->width;
     m_convertedFrame->height = m_codecContext->height;
@@ -125,8 +140,12 @@ geode::Result<> Recorder::Impl::init(const RenderSettings& settings) {
         return geode::Err("Could not allocate raw picture buffer: " + utils::getErrorString(ret));
 
     m_filteredFrame = av_frame_alloc();
+    if (!m_filteredFrame)
+        return geode::Err("Could not allocate filtered frame.");
 
     m_packet = av_packet_alloc();
+    if (!m_packet)
+        return geode::Err("Could not allocate packet.");
 
     m_packet->data = nullptr;
     m_packet->size = 0;
@@ -144,9 +163,12 @@ geode::Result<> Recorder::Impl::init(const RenderSettings& settings) {
         char args[512];
             snprintf(args, sizeof(args),
                 "video_size=%dx%d:pix_fmt=%d:time_base=%d/%d:pixel_aspect=%d/%d",
-                m_codecContext->width, m_codecContext->height, m_codecContext->pix_fmt,
+                m_codecContext->width, m_codecContext->height, (AVPixelFormat)settings.m_pixelFormat,
                 m_codecContext->time_base.num, m_codecContext->time_base.den,
                 m_codecContext->sample_aspect_ratio.num, m_codecContext->sample_aspect_ratio.den);
+
+        if (!buffersrc || !buffersink)
+            return geode::Err("Required video filters are unavailable.");
 
         if(ret = avfilter_graph_create_filter(&m_buffersrcCtx, buffersrc, "in", args, nullptr, m_filterGraph); ret < 0) {
             avfilter_graph_free(&m_filterGraph);
@@ -158,38 +180,41 @@ geode::Result<> Recorder::Impl::init(const RenderSettings& settings) {
             return geode::Err("Could not create output for filter graph: " + utils::getErrorString(ret));
         }
 
+        AVFilterContext* previous = m_buffersrcCtx;
+
         if(!settings.m_colorspaceFilters.empty()) {
+            if (!colorspace)
+                return geode::Err("The colorspace filter is unavailable.");
             if(ret = avfilter_graph_create_filter(&m_colorspaceCtx, colorspace, "colorspace", settings.m_colorspaceFilters.c_str(), nullptr, m_filterGraph); ret < 0) {
                 avfilter_graph_free(&m_filterGraph);
                 return geode::Err("Could not create colorspace for filter graph: " + utils::getErrorString(ret));
             }
 
-            if(ret = avfilter_link(m_buffersrcCtx, 0, m_colorspaceCtx, 0); ret < 0) {
+            if(ret = avfilter_link(previous, 0, m_colorspaceCtx, 0); ret < 0) {
                 avfilter_graph_free(&m_filterGraph);
                 return geode::Err("Could not link filters: " + utils::getErrorString(ret));
             }
-
-            if(ret = avfilter_link(m_colorspaceCtx, 0, m_buffersinkCtx, 0); ret < 0) {
-                avfilter_graph_free(&m_filterGraph);
-                return geode::Err("Could not link filters: " + utils::getErrorString(ret));
-            }
+            previous = m_colorspaceCtx;
         }
 
         if(settings.m_doVerticalFlip) {
+            if (!vflip)
+                return geode::Err("The vertical flip filter is unavailable.");
             if(ret = avfilter_graph_create_filter(&m_vflipCtx, vflip, "vflip", nullptr, nullptr, m_filterGraph); ret < 0) {
                 avfilter_graph_free(&m_filterGraph);
                 return geode::Err("Could not create vflip for filter graph: " + utils::getErrorString(ret));
             }
 
-            if(ret = avfilter_link(m_buffersrcCtx, 0, m_vflipCtx, 0); ret < 0) {
+            if(ret = avfilter_link(previous, 0, m_vflipCtx, 0); ret < 0) {
                 avfilter_graph_free(&m_filterGraph);
                 return geode::Err("Could not link filters: " + utils::getErrorString(ret));
             }
+            previous = m_vflipCtx;
+        }
 
-            if(ret = avfilter_link(m_vflipCtx, 0, m_buffersinkCtx, 0); ret < 0) {
-                avfilter_graph_free(&m_filterGraph);
-                return geode::Err("Could not link filters: " + utils::getErrorString(ret));
-            }
+        if(ret = avfilter_link(previous, 0, m_buffersinkCtx, 0); ret < 0) {
+            avfilter_graph_free(&m_filterGraph);
+            return geode::Err("Could not link filters: " + utils::getErrorString(ret));
         }
 
         if (ret = avfilter_graph_config(m_filterGraph, nullptr); ret < 0) {
@@ -295,6 +320,8 @@ geode::Result<> Recorder::Impl::filterFrame(AVFrame* inputFrame, AVFrame* output
 }
 
 void Recorder::Impl::stop() {
+    m_init = false;
+
     if(m_codecContext && m_videoStream && m_formatContext && m_packet) {
         avcodec_send_frame(m_codecContext, nullptr);
         while (avcodec_receive_packet(m_codecContext, m_packet) == 0) {
@@ -315,6 +342,10 @@ void Recorder::Impl::stop() {
         av_frame_free(&m_frame);
     if(m_convertedFrame)
         av_frame_free(&m_convertedFrame);
+    if(m_filteredFrame)
+        av_frame_free(&m_filteredFrame);
+    if(m_swsCtx)
+        sws_freeContext(m_swsCtx);
 
     if(m_formatContext) {
         if (!(m_formatContext->oformat->flags & AVFMT_NOFILE)) {
@@ -325,7 +356,6 @@ void Recorder::Impl::stop() {
 
     if(m_filterGraph) {
         avfilter_graph_free(&m_filterGraph);
-        av_frame_free(&m_filteredFrame);
     }
 
     if (m_hwDevice)
