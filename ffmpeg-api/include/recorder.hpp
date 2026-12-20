@@ -79,7 +79,10 @@ public:
      * This function ensures that all buffered frames are written to the output file,
      * releases allocated resources, and properly closes the output file.
      */
-    void stop() const { m_impl->stop(); }
+    void stop() const {
+        if (m_impl)
+            m_impl->stop();
+    }
 
     /**
      * @brief Writes a single video frame to the output.
@@ -95,6 +98,8 @@ public:
      * @warning Ensure that the frameData size matches the expected dimensions of the frame.
      */
     geode::Result<> writeFrame(std::span<uint8_t const> frameData) const {
+        if (!m_impl)
+            return geode::Err("Recorder is not initialized.");
         return m_impl->writeFrame(frameData);
     }
 

@@ -38,23 +38,27 @@ geode::Result<std::vector<float>> readAudioFile(const char *filename, int target
 	if (!codecContext)
 		return geode::Err("Failed to allocate codec context");
 
-	if (ret = avcodec_open2(codecContext, codec, nullptr); ret < 0)
-		return geode::Err("Failed to open codec: " + ffmpeg::utils::getErrorString(ret));
-
     if (ret = avcodec_parameters_to_context(codecContext, codecParams); ret < 0)
 		return geode::Err("Failed to copy codec parameters to codec context: " + ffmpeg::utils::getErrorString(ret));
+
+	if (ret = avcodec_open2(codecContext, codec, nullptr); ret < 0)
+		return geode::Err("Failed to open codec: " + ffmpeg::utils::getErrorString(ret));
 
     *outCodecParams = *codecParams;
 
 	AVFrame *frame = av_frame_alloc();
-	AVPacket packet;
+	AVPacket *packet = av_packet_alloc();
+
+	if (!frame || !packet)
+		return geode::Err("Failed to allocate audio decoding buffers");
 
 	AVChannelLayout ch_layout;
-    av_channel_layout_from_string(&ch_layout, "2 channels");
+    av_channel_layout_default(&ch_layout, 2);
 	SwrContext *swr = nullptr;
 	ret = swr_alloc_set_opts2(&swr, &ch_layout, targetSampleFormat, targetSampleRate,
 				  &(codecContext->ch_layout), codecContext->sample_fmt,
 				  codecContext->sample_rate, 0, nullptr);
+    av_channel_layout_uninit(&ch_layout);
 	if (ret < 0) 
         return geode::Err("Failed to set up swr context: " + ffmpeg::utils::getErrorString(ret));
     
@@ -68,8 +72,8 @@ geode::Result<std::vector<float>> readAudioFile(const char *filename, int target
     convertBuffer[0] = static_cast<float *>(av_malloc(4096 * sizeof(float)));
     convertBuffer[1] = static_cast<float *>(av_malloc(4096 * sizeof(float)));
 
-    while (av_read_frame(formatContext, &packet) >= 0) {
-        if (packet.stream_index == audioStreamIndex && avcodec_send_packet(codecContext, &packet) == 0) {
+    while (av_read_frame(formatContext, packet) >= 0) {
+        if (packet->stream_index == audioStreamIndex && avcodec_send_packet(codecContext, packet) == 0) {
                 while (avcodec_receive_frame(codecContext, frame) == 0) {
                     int ret = swr_convert(swr, reinterpret_cast<uint8_t **>(convertBuffer), 4096,
                                         frame->data, frame->nb_samples);
@@ -82,7 +86,7 @@ geode::Result<std::vector<float>> readAudioFile(const char *filename, int target
                     }
             }
         }
-        av_packet_unref(&packet);
+        av_packet_unref(packet);
     }
 
     av_free(convertBuffer[0]);
@@ -90,6 +94,7 @@ geode::Result<std::vector<float>> readAudioFile(const char *filename, int target
 
 	swr_free(&swr);
 	av_frame_free(&frame);
+	av_packet_free(&packet);
 	avcodec_free_context(&codecContext);
 	avformat_close_input(&formatContext);
 
@@ -97,14 +102,20 @@ geode::Result<std::vector<float>> readAudioFile(const char *filename, int target
 }
 
 geode::Result<std::vector<float>> resampleAudio(std::span<float> inputAudio, int inputSampleRate, int targetSampleRate) {
+    if (inputAudio.size() % 2 != 0)
+        return geode::Err("Raw audio data must contain complete stereo frames.");
+    if (inputSampleRate <= 0 || targetSampleRate <= 0)
+        return geode::Err("Invalid audio sample rate.");
+
     SwrContext *swrCtx = nullptr;
 	int ret;
     AVChannelLayout ch_layout;
-    av_channel_layout_from_string(&ch_layout, "2 channels");
+    av_channel_layout_default(&ch_layout, 2);
     
     ret = swr_alloc_set_opts2(&swrCtx, &ch_layout, AV_SAMPLE_FMT_FLT,
         targetSampleRate, &ch_layout, AV_SAMPLE_FMT_FLT,
         inputSampleRate, 0, nullptr);
+    av_channel_layout_uninit(&ch_layout);
 
     if (ret < 0) 
         return geode::Err("Failed to set up swr context: " + ffmpeg::utils::getErrorString(ret));
@@ -130,8 +141,8 @@ geode::Result<std::vector<float>> resampleAudio(std::span<float> inputAudio, int
         int inputSamples = currentChunkSize / numChannels;
 
         int resampledSamples = swr_convert(swrCtx, outData, maxOutputSamples, inData, inputSamples);
-        if (ret < 0)
-            return geode::Err("Failed to convert audio frame: " + ffmpeg::utils::getErrorString(ret));
+        if (resampledSamples < 0)
+            return geode::Err("Failed to convert audio frame: " + ffmpeg::utils::getErrorString(resampledSamples));
 
         outputAudio.insert(outputAudio.end(), outputChunk.begin(), outputChunk.begin() + resampledSamples * numChannels);
     }
@@ -167,6 +178,9 @@ BEGIN_FFMPEG_NAMESPACE_V
     geode::Result<> AudioMixer::mixVideoRaw(const std::filesystem::path& videoFile, std::span<float> raw, const std::filesystem::path &outputMp4File) {
         constexpr int frameSize = 1024;
     	constexpr uint32_t sampleRate = 44100;
+
+        if (raw.size() % 2 != 0)
+            return geode::Err("Raw audio data must contain complete stereo frames.");
 
         int ret = 0;
 
@@ -208,7 +222,11 @@ BEGIN_FFMPEG_NAMESPACE_V
 
         avformat_find_stream_info(videoFormatContext, nullptr);
         auto duration = static_cast<double>(videoFormatContext->duration) / AV_TIME_BASE;
-        auto newSampleRate = raw.size() / duration / channels;
+        if (duration <= 0.0)
+            return geode::Err("Could not determine video duration.");
+        auto newSampleRate = static_cast<int>((raw.size() / channels) / duration);
+        if (newSampleRate <= 0)
+            return geode::Err("Could not determine the audio sample rate.");
 
         geode::Result<std::vector<float>> resampledRes = resampleAudio(raw, newSampleRate, 44100);
 
@@ -233,7 +251,11 @@ BEGIN_FFMPEG_NAMESPACE_V
 
         AVCodecParameters *videoCodecParams = outputAudioStream->codecpar;
 	    const AVCodec *audioCodec = avcodec_find_encoder(videoCodecParams->codec_id);
+        if (!audioCodec)
+            return geode::Err("Could not find AAC audio encoder.");
         AVCodecContext *audio_codec_context_encoder = avcodec_alloc_context3(audioCodec);
+        if (!audio_codec_context_encoder)
+            return geode::Err("Could not allocate audio codec context.");
 
         if (ret = avcodec_parameters_to_context(audio_codec_context_encoder, videoCodecParams); ret < 0)
             return geode::Err("Could not copy codec parameters to codec context: " + utils::getErrorString(ret));
@@ -269,6 +291,10 @@ BEGIN_FFMPEG_NAMESPACE_V
         AVPacket packet;
         while (true) {
             if (av_read_frame(videoFormatContext, &packet) >= 0) {
+                if (packet.stream_index != videoStreamIndex) {
+                    av_packet_unref(&packet);
+                    continue;
+                }
                 av_packet_rescale_ts(&packet, videoFormatContext->streams[videoStreamIndex]->time_base, outputVideoStream->time_base);
                 packet.stream_index = outputVideoStream->index;
                 av_interleaved_write_frame(outputFormatContext, &packet);
@@ -338,7 +364,7 @@ BEGIN_FFMPEG_NAMESPACE_V
             } else if (recv_ret == AVERROR_EOF || recv_ret == AVERROR(EAGAIN)) {
                 break;
             } else {
-                return geode::Err("Could not receive audio packet: " + utils::getErrorString(ret));
+                return geode::Err("Could not receive audio packet: " + utils::getErrorString(recv_ret));
             }
         }
 
