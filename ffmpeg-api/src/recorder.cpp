@@ -118,6 +118,7 @@ geode::Result<> Recorder::Impl::init(const RenderSettings& settings) {
 
     if (ret = avformat_write_header(m_formatContext, nullptr); ret < 0)
         return geode::Err("Could not write header: " + utils::getErrorString(ret));
+    m_headerWritten = true;
 
     m_frame = av_frame_alloc();
     if (!m_frame)
@@ -163,7 +164,7 @@ geode::Result<> Recorder::Impl::init(const RenderSettings& settings) {
         char args[512];
             snprintf(args, sizeof(args),
                 "video_size=%dx%d:pix_fmt=%d:time_base=%d/%d:pixel_aspect=%d/%d",
-                m_codecContext->width, m_codecContext->height, (AVPixelFormat)settings.m_pixelFormat,
+                m_codecContext->width, m_codecContext->height, m_codecContext->pix_fmt,
                 m_codecContext->time_base.num, m_codecContext->time_base.den,
                 m_codecContext->sample_aspect_ratio.num, m_codecContext->sample_aspect_ratio.den);
 
@@ -322,7 +323,7 @@ geode::Result<> Recorder::Impl::filterFrame(AVFrame* inputFrame, AVFrame* output
 void Recorder::Impl::stop() {
     m_init = false;
 
-    if(m_codecContext && m_videoStream && m_formatContext && m_packet) {
+    if(m_codecContext && m_videoStream && m_formatContext && m_packet && m_headerWritten) {
         avcodec_send_frame(m_codecContext, nullptr);
         while (avcodec_receive_packet(m_codecContext, m_packet) == 0) {
             av_packet_rescale_ts(m_packet, m_codecContext->time_base, m_videoStream->time_base);
@@ -332,37 +333,55 @@ void Recorder::Impl::stop() {
         }
     }
 
-    if(m_formatContext)
+    if(m_formatContext && m_headerWritten)
         av_write_trailer(m_formatContext);
 
-    if(m_codecContext)
+    if(m_codecContext) {
         avcodec_free_context(&m_codecContext);
+        m_codecContext = nullptr;
+    }
 
-    if(m_frame)
+    if(m_frame) {
         av_frame_free(&m_frame);
-    if(m_convertedFrame)
+        m_frame = nullptr;
+    }
+    if(m_convertedFrame) {
         av_frame_free(&m_convertedFrame);
-    if(m_filteredFrame)
+        m_convertedFrame = nullptr;
+    }
+    if(m_filteredFrame) {
         av_frame_free(&m_filteredFrame);
-    if(m_swsCtx)
+        m_filteredFrame = nullptr;
+    }
+    if(m_swsCtx) {
         sws_freeContext(m_swsCtx);
+        m_swsCtx = nullptr;
+    }
 
     if(m_formatContext) {
         if (!(m_formatContext->oformat->flags & AVFMT_NOFILE)) {
             avio_close(m_formatContext->pb);
         }
         avformat_free_context(m_formatContext);
+        m_formatContext = nullptr;
     }
 
     if(m_filterGraph) {
         avfilter_graph_free(&m_filterGraph);
+        m_filterGraph = nullptr;
     }
 
-    if (m_hwDevice)
+    if (m_hwDevice) {
         av_buffer_unref(&m_hwDevice);
+        m_hwDevice = nullptr;
+    }
 
-    if(m_packet)
+    if(m_packet) {
         av_packet_free(&m_packet);
+        m_packet = nullptr;
+    }
+
+    m_headerWritten = false;
 }
 
 END_FFMPEG_NAMESPACE_V

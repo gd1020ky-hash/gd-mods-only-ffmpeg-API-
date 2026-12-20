@@ -63,14 +63,30 @@ geode::Result<std::vector<float>> readAudioFile(const char *filename, int target
         return geode::Err("Failed to set up swr context: " + ffmpeg::utils::getErrorString(ret));
     
 	ret = swr_init(swr);
-	if (ret < 0)
+	if (ret < 0) {
+        swr_free(&swr);
+        av_frame_free(&frame);
+        av_packet_free(&packet);
+        avcodec_free_context(&codecContext);
+        avformat_close_input(&formatContext);
         return geode::Err("Failed to initialize swr context: " + ffmpeg::utils::getErrorString(ret));
+    }
 
 	std::vector<float> audioFrames;
 
 	float *convertBuffer[2];
     convertBuffer[0] = static_cast<float *>(av_malloc(4096 * sizeof(float)));
     convertBuffer[1] = static_cast<float *>(av_malloc(4096 * sizeof(float)));
+	if (!convertBuffer[0] || !convertBuffer[1]) {
+	    av_free(convertBuffer[0]);
+	    av_free(convertBuffer[1]);
+	    swr_free(&swr);
+	    av_frame_free(&frame);
+	    av_packet_free(&packet);
+	    avcodec_free_context(&codecContext);
+	    avformat_close_input(&formatContext);
+	    return geode::Err("Failed to allocate audio conversion buffers");
+	}
 
     while (av_read_frame(formatContext, packet) >= 0) {
         if (packet->stream_index == audioStreamIndex && avcodec_send_packet(codecContext, packet) == 0) {
@@ -87,6 +103,26 @@ geode::Result<std::vector<float>> readAudioFile(const char *filename, int target
             }
         }
         av_packet_unref(packet);
+    }
+
+    avcodec_send_packet(codecContext, nullptr);
+    while (avcodec_receive_frame(codecContext, frame) == 0) {
+        int converted = swr_convert(swr, reinterpret_cast<uint8_t **>(convertBuffer), 4096,
+                                    frame->data, frame->nb_samples);
+        if (converted < 0) {
+            av_free(convertBuffer[0]);
+            av_free(convertBuffer[1]);
+            swr_free(&swr);
+            av_frame_free(&frame);
+            av_packet_free(&packet);
+            avcodec_free_context(&codecContext);
+            avformat_close_input(&formatContext);
+            return geode::Err("Failed to convert flushed audio frame: " + ffmpeg::utils::getErrorString(converted));
+        }
+        for (int i = 0; i < converted; ++i) {
+            audioFrames.push_back(convertBuffer[0][i]);
+            audioFrames.push_back(convertBuffer[1][i]);
+        }
     }
 
     av_free(convertBuffer[0]);
@@ -121,8 +157,10 @@ geode::Result<std::vector<float>> resampleAudio(std::span<float> inputAudio, int
         return geode::Err("Failed to set up swr context: " + ffmpeg::utils::getErrorString(ret));
     
 	ret = swr_init(swrCtx);
-	if (ret < 0)
+	if (ret < 0) {
+        swr_free(&swrCtx);
         return geode::Err("Failed to initialize swr context: " + ffmpeg::utils::getErrorString(ret));
+    }
 
     constexpr int chunkSize = 4096;
     constexpr int numChannels = 2;
@@ -319,6 +357,7 @@ BEGIN_FFMPEG_NAMESPACE_V
         for (size_t i = 0; i < resampled.size(); i += frameSize * channels) {
             int samplesToEncode = std::min(frameSize, static_cast<int>((resampled.size() - i) / channels));
 
+            av_frame_unref(audioFrame);
             audioFrame->nb_samples = samplesToEncode;
             audioFrame->pts = pts;
 

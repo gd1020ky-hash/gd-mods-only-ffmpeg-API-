@@ -47,6 +47,7 @@ private:
         size_t m_frameCount = 0;
         size_t m_expectedSize = 0;
         bool m_init = false;
+        bool m_headerWritten = false;
 
         geode::Result<> init(const RenderSettings& settings);
         void stop();
@@ -69,8 +70,16 @@ public:
      * @return true if initialization is successful, false otherwise.
      */
     geode::Result<> init(const RenderSettings& settings) {
+        if (m_impl)
+            m_impl->stop();
+
         m_impl = std::make_unique<Impl>();
-        return m_impl->init(settings);
+        geode::Result<> result = m_impl->init(settings);
+        if (result.isErr()) {
+            m_impl->stop();
+            m_impl.reset();
+        }
+        return result;
     }
 
     /**
