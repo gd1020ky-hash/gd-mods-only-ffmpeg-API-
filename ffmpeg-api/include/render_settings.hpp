@@ -306,7 +306,10 @@ enum class PixelFormat : int {
 enum class HardwareAccelerationType : int {
     NONE = 0,
     CUDA = 2,
+    DXVA2 = 4,
+    VIDEOTOOLBOX = 6,
     D3D11VA = 7,
+    MEDIACODEC = 10,
 };
 
 struct RenderSettings {

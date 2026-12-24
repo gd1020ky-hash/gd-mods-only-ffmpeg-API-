@@ -11,8 +11,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [Android32, Android64]
+        target: [Win64, MacOS, iOS, Android32, Android64]
         include:
+          - target: Win64
+            os: windows-latest
+          - target: MacOS
+            os: macos-latest
+          - target: iOS
+            os: macos-latest
           - target: Android32
             os: ubuntu-latest
           - target: Android64
@@ -25,7 +31,7 @@ jobs:
       - name: Build Death Animations
         uses: geode-sdk/build-geode-mod@main
         with:
-          sdk: "given"
+          sdk: "v6.1.0"
           bindings: "geode-sdk/bindings"
           bindings-ref: "main"
           path: death-animations

@@ -1,6 +1,9 @@
 {
-	"geode": "6.0.0-beta.1",
+	"geode": "6.1.0",
 	"gd": {
+		"win": "2.2091",
+		"mac": "2.2091",
+		"ios": "2.2091",
 		"android": "2.2091"
 	},
 	"version": "v2.6.12",
@@ -12,9 +15,7 @@
 		"eclipse.ffmpeg-api": {
 			"version": ">=v2.0.0",
 			"importance": "required",
-			"platforms": [
-				"android"
-			]
+			"platforms": ["android", "ios", "mac"]
 		}
 	},
 	"settings": {

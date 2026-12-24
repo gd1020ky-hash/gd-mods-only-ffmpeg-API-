@@ -1,5 +1,5 @@
 #include "../includes.hpp"
-#ifdef GEODE_IS_MOBILE
+#if defined(GEODE_IS_MOBILE) || defined(GEODE_IS_MACOS)
 #include "ffmpeg/audio_mixer.hpp"
 #include "ffmpeg/events.hpp"
 #include "ffmpeg/recorder.hpp"
@@ -57,7 +57,7 @@ public:
   int pauseAttempts = 0;
 
   MyRenderTexture renderer;
-#ifdef GEODE_IS_MOBILE
+#if defined(GEODE_IS_MOBILE) || defined(GEODE_IS_MACOS)
   ffmpeg::Recorder ffmpeg;
 #endif
   std::vector<uint8_t> currentFrame;

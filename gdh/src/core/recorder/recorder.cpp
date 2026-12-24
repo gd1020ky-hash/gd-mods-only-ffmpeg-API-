@@ -15,6 +15,12 @@
 using namespace GDH;
 
 void Recorder::start() {
+#ifdef GDH_RECORDER_UNAVAILABLE
+    enabled = false;
+    geode::log::warn("video recording is unavailable on iOS");
+    geode::Notification::create("Video recording is unavailable on iOS", geode::NotificationIcon::Warning)->show();
+    return;
+#endif
     if (is_recording) return;
     
     is_recording = true;

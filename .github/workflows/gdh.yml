@@ -11,30 +11,75 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [MacOS]
+        target: [Win64, MacOS, iOS, Android32, Android64]
+        include:
+          - target: Win64
+            os: windows-latest
+          - target: MacOS
+            os: macos-latest
+          - target: iOS
+            os: macos-latest
+          - target: Android32
+            os: ubuntu-latest
+          - target: Android64
+            os: ubuntu-latest
     name: ${{ matrix.target }}
-    runs-on: macos-15
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Create FFmpeg Mac Stub Library
+      - name: Build Android FFmpeg libraries
+        if: startsWith(matrix.target, 'Android')
         run: |
-          mkdir -p gdh/libs/ffmpeg/mac
-          # Create a valid empty static library archive so Ninja/CMake is satisfied
-          echo "" | clang -x c -c - -o dummy.o
-          ar rcs gdh/libs/ffmpeg/mac/libffmpeg_all.a dummy.o
-          rm dummy.o
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq make pkg-config nasm git curl wget p7zip-full python3 > /dev/null
+          git clone --depth 1 https://github.com/EclipseMenu/ffmpeg-android-maker.git ffmpeg-android-maker
+          cd ffmpeg-android-maker
+          export ANDROID_SDK_HOME=/usr/local/lib/android/sdk
+          export ANDROID_NDK_HOME=/usr/local/lib/android/sdk/ndk/29.0.14206865
+          export CMAKE_POLICY_VERSION_MINIMUM=3.5
+          abi=armeabi-v7a
+          if [[ "${{ matrix.target }}" == "Android64" ]]; then abi=arm64-v8a; fi
+          ./ffmpeg-android-maker.sh --enable-libaom --enable-libvpx --enable-libx264 --enable-libx265 --android-api-level=24
+          mkdir -p "../gdh/libs/ffmpeg/$abi"
+          cp -R output/include/. "../gdh/libs/ffmpeg/$abi/include/"
+          cp "output/lib/$abi/"*.a "../gdh/libs/ffmpeg/$abi/"
+
+      - name: Set macOS vcpkg triplet
+        if: matrix.target == 'MacOS'
+        env:
+          RUNNER_ARCH: ${{ runner.arch }}
+        shell: bash
+        run: |
+          if [[ "$RUNNER_ARCH" == "ARM64" ]]; then
+            echo "VCPKG_DEFAULT_TRIPLET=arm64-osx" >> "$GITHUB_ENV"
+          else
+            echo "VCPKG_DEFAULT_TRIPLET=x64-osx" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install macOS FFmpeg dependencies
+        if: matrix.target == 'MacOS'
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: ${{ github.workspace }}/vcpkg
+          vcpkgGitCommitId: cf1f98216ddd83d3dc838e96ba1143801992f71e
+          runVcpkgInstall: true
+          vcpkgJsonGlob: ffmpeg-api/vcpkg.json
 
       - name: Build GDH
         uses: geode-sdk/build-geode-mod@main
         with:
-          sdk: "v6.0.0-alpha.3"
+          sdk: "v6.1.0"
           bindings: "geode-sdk/bindings"
           bindings-ref: "main"
           path: gdh
           target: ${{ matrix.target }}
           build-config: Release
           combine: true
+          configure-args: >-
+            ${{ matrix.target == 'MacOS' &&
+                format('-DCMAKE_TOOLCHAIN_FILE={0}/vcpkg/scripts/buildsystems/vcpkg.cmake', github.workspace) || '' }}
 
   package:
     name: Package GDH
@@ -46,5 +91,5 @@ jobs:
       - name: Upload merged geode
         uses: actions/upload-artifact@v4
         with:
-          name: gdh-geode-macos
+          name: gdh-geode
           path: ${{ steps.build.outputs.build-output }}/*.geode

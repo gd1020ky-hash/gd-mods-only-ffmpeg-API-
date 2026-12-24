@@ -1,0 +1,21 @@
+{
+  "name": "ffmpeg-api-dependencies",
+  "version-string": "2.1.1",
+  "builtin-baseline": "cf1f98216ddd83d3dc838e96ba1143801992f71e",
+  "dependencies": [
+    {
+      "name": "ffmpeg",
+      "features": [
+        "avcodec",
+        "avfilter",
+        "avformat",
+        "swresample",
+        "swscale",
+        "aom",
+        "vpx",
+        "x264",
+        "x265"
+      ]
+    }
+  ]
+}

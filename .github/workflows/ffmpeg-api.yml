@@ -11,37 +11,70 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [Android32, Android64]
         include:
           - target: Android32
+            os: ubuntu-latest
             android-abi: armeabi-v7a
-            os: ubuntu-latest
           - target: Android64
-            android-abi: arm64-v8a
             os: ubuntu-latest
+            android-abi: arm64-v8a
+          - target: Win64
+            os: windows-latest
+          - target: MacOS
+            os: macos-latest
+          - target: iOS
+            os: macos-latest
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg_installed
     steps:
       - uses: actions/checkout@v4
+
+      - name: Set vcpkg triplet
+        if: ${{ !startsWith(matrix.target, 'Android') }}
+        shell: bash
+        run: |
+          if [[ "${{ matrix.target }}" == "Win64" ]]; then
+            triplet=x64-windows-static-md
+          elif [[ "${{ matrix.target }}" == "iOS" ]]; then
+            triplet=arm64-ios
+          elif [[ "${{ runner.arch }}" == "ARM64" ]]; then
+            triplet=arm64-osx
+          else
+            triplet=x64-osx
+          fi
+          echo "VCPKG_DEFAULT_TRIPLET=$triplet" >> "$GITHUB_ENV"
 
       - name: Set up CMake
         uses: jwlawson/actions-setup-cmake@v2
         with:
           cmake-version: "3.21.x"
 
-      - name: Build static FFmpeg libraries
+      - name: Build Android FFmpeg libraries
+        if: startsWith(matrix.target, 'Android')
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq make pkg-config nasm git curl wget p7zip-full python3 > /dev/null
-          git clone --depth 1 https://github.com/ccchanged/ffmpeg-android-maker.git ffmpeg-android-maker
+          git clone --depth 1 https://github.com/EclipseMenu/ffmpeg-android-maker.git ffmpeg-android-maker
           cd ffmpeg-android-maker
           export ANDROID_SDK_HOME=/usr/local/lib/android/sdk
           export ANDROID_NDK_HOME=/usr/local/lib/android/sdk/ndk/29.0.14206865
           export CMAKE_POLICY_VERSION_MINIMUM=3.5
-          ./ffmpeg-android-maker.sh --enable-libaom --enable-libvpx --enable-libx264 --enable-libx265 --android-api-level=24 --target-abis=${{ matrix.android-abi }}
+          ./ffmpeg-android-maker.sh --enable-libaom --enable-libvpx --enable-libx264 --enable-libx265 --android-api-level=24
           mkdir -p ../ffmpeg-api/lib/${{ matrix.android-abi }}
           cp output/lib/${{ matrix.android-abi }}/*.a ../ffmpeg-api/lib/${{ matrix.android-abi }}/
+
+      - name: Install desktop and iOS FFmpeg libraries
+        if: ${{ !startsWith(matrix.target, 'Android') }}
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: ${{ github.workspace }}/vcpkg
+          vcpkgGitCommitId: cf1f98216ddd83d3dc838e96ba1143801992f71e
+          runVcpkgInstall: true
+          vcpkgJsonGlob: ffmpeg-api/vcpkg.json
 
       - name: Build FFmpeg API
         uses: geode-sdk/build-geode-mod@main
@@ -54,6 +87,10 @@ jobs:
           build-config: Release
           combine: true
           android-min-sdk: 24
+          configure-args: >-
+            ${{ !startsWith(matrix.target, 'Android') &&
+                format('-DCMAKE_TOOLCHAIN_FILE={0}/vcpkg/scripts/buildsystems/vcpkg.cmake', github.workspace) || '' }}
+            ${{ matrix.target == 'iOS' && '-DCMAKE_OSX_ARCHITECTURES=arm64' || '' }}
 
   package:
     name: Package FFmpeg API

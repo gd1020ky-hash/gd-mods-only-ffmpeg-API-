@@ -170,7 +170,7 @@ class $modify(CCScheduler) {
 };
 
 bool Renderer::shouldUseAPI() {
-#ifdef GEODE_IS_MOBILE
+#if defined(GEODE_IS_MOBILE) || defined(GEODE_IS_MACOS)
   return true;
 #else
   return false;
@@ -378,7 +378,7 @@ void Renderer::start() {
   renderer.begin();
   changeRes(false);
 
-#ifdef GEODE_IS_MOBILE
+#if defined(GEODE_IS_MOBILE) || defined(GEODE_IS_MACOS)
   ffmpeg::RenderSettings settings;
   settings.m_pixelFormat = ffmpeg::PixelFormat::RGB24;
   settings.m_codec = codec;
@@ -410,7 +410,7 @@ void Renderer::start() {
 
   std::thread([&, path, songFile, songOffset, fadeIn, fadeOut, extension,
                renderHDR, bitrateApi
-#ifdef GEODE_IS_MOBILE
+#if defined(GEODE_IS_MOBILE) || defined(GEODE_IS_MACOS)
                ,
                settings
 #endif
@@ -452,7 +452,7 @@ void Renderer::start() {
       fadeArgs = fmt::format(",fade=t=in:st=0:d={}", fadeInTime);
 
     if (usingApi) {
-#ifdef GEODE_IS_MOBILE
+#if defined(GEODE_IS_MOBILE) || defined(GEODE_IS_MACOS)
       auto initSettings = settings;
       auto res = ffmpeg.init(initSettings);
       if (res.isErr() && !initSettings.m_colorspaceFilters.empty()) {
@@ -526,7 +526,7 @@ void Renderer::start() {
 
       if (popped) {
         if (usingApi) {
-#ifdef GEODE_IS_MOBILE
+#if defined(GEODE_IS_MOBILE) || defined(GEODE_IS_MACOS)
           auto res = ffmpeg.writeFrame(frame);
           if (res.isErr()) {
             Loader::get()->queueInMainThread([] {
@@ -553,7 +553,7 @@ void Renderer::start() {
     }
 
     if (usingApi) {
-#ifdef GEODE_IS_MOBILE
+#if defined(GEODE_IS_MOBILE) || defined(GEODE_IS_MACOS)
       ffmpeg.stop();
 #endif
     } else {
@@ -627,7 +627,7 @@ void Renderer::start() {
         (Mod::get()->getSaveDir().toStdPath().unwrapOrDefault() / "temp_audio_file.wav");
 
     if (usingApi) {
-#ifdef GEODE_IS_MOBILE
+#if defined(GEODE_IS_MOBILE) || defined(GEODE_IS_MACOS)
       std::string file =
           audioMode == AudioMode::Song ? songFile : recordedAudioFile.string();
       auto res = ffmpeg::AudioMixer::mixVideoAudio(path, file, tempPath);

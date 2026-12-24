@@ -118,42 +118,31 @@ void audioRaw() {
 </details>
 
 ## Build instructions
-### Windows
-To get the needed libraries on Windows, you can use vcpkg:
-```sh
-vcpkg install ffmpeg[core,avcodec,avformat,avfilter,swscale,swresample,amf,x264,x265,nvcodec,openh264,aom,vpx]:x64-windows-static-md --recurse
-```
-the other libraries are part of the Windows SDK
+The CI builds Android 32-bit/64-bit, Windows 64-bit, macOS, and iOS packages. FFmpeg 8.1.2 is linked statically on every platform.
 
-## Android
-To get the needed libraries on Android, you can use [this](https://github.com/EclipseMenu/ffmpeg-android-maker/) script, make sure you have pkg-config installed before running it. Read the README in the repository for further instructions.
+### Windows, macOS, and iOS
+These targets use the FFmpeg dependency pinned in `vcpkg.json`. Install it with vcpkg in manifest mode, then configure the Geode build with vcpkg's toolchain file:
+
+```sh
+cd ffmpeg-api
+vcpkg install --triplet <platform-triplet>
+geode build --platform <geode-platform> --config Release -- \
+  -DCMAKE_TOOLCHAIN_FILE=<vcpkg-root>/scripts/buildsystems/vcpkg.cmake
+```
+
+Use `x64-windows-static-md` for Windows, `x64-osx` or `arm64-osx` for macOS, and `arm64-ios` for iOS. The project includes `vcpkg.json` so vcpkg installs FFmpeg 8.1.2 and the required codecs.
+
+### Android
+Android uses [ffmpeg-android-maker](https://github.com/EclipseMenu/ffmpeg-android-maker/). Install its prerequisites, including `pkg-config`, and follow the repository README:
+
 ```sh
 git clone https://github.com/EclipseMenu/ffmpeg-android-maker/
 cd ffmpeg-android-maker
 ./ffmpeg-android-maker.sh --enable-libaom --enable-libvpx --enable-libx264 --enable-libx265 --android-api-level=24
 ```
-You can either run it natively on Linux or using WSL on Windows.
 
-When building for android32 you need to set android version 24, you can do so by adding this arg to your geode build command
-```sh
-geode build --platform android32 --config Release -- -DANDROID_PLATFORM=24
-```
-
-## MacOS
-To get the needed libraries on MacOS, you must have pkg-config installed, have BZIP2, and build x264 from source.
+For Android 32-bit, set the minimum platform to 24 when building the mod:
 
 ```sh
-brew install pkgconfig
-brew install bzip2
-
-git clone https://code.videolan.org/videolan/x264.git
-cd x264
-./configure --enable-static
-make
-
-git clone https://git.ffmpeg.org/ffmpeg.git ffmpeg
-brew install automake fdk-aac git lame libass libtool libvorbis libvpx opus sdl shtool texi2html theora wget x264 x265 xvid nasm
-mkdir output
-./configure --prefix=$PWD/output --enable-static --enable-libx264 --enable-gpl
-make
+geode build --path ffmpeg-api --platform android32 --config Release -- -DANDROID_PLATFORM=24
 ```
