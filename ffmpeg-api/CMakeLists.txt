@@ -7,15 +7,6 @@ set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
 # Keep the version in sync with mod.json
 project(ffmpeg-api VERSION 2.1.1)
 
-# This mod only supports Android: Windows users run the official ffmpeg.exe instead.
-if (NOT ANDROID)
-    message(FATAL_ERROR "ffmpeg-api only supports Android.")
-endif()
-
-if (NOT ANDROID_ABI STREQUAL "arm64-v8a" AND NOT ANDROID_ABI STREQUAL "armeabi-v7a")
-    message(FATAL_ERROR "Unsupported Android ABI '${ANDROID_ABI}', expected arm64-v8a or armeabi-v7a.")
-endif()
-
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.cpp)
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
 
